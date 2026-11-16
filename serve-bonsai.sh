@@ -37,11 +37,13 @@ export LC_ALL=C LC_NUMERIC=C
 
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 gguf_dir_default="$root/models"
-# Fork build from the llama.cpp/ submodule (tag prism-b10831-9d9efea). Never
-# point this at a stock ghcr.io/ggml-org image: it loads the legacy Q2_0
-# silently and returns garbage.
+# Fork build from the llama.cpp/ submodule (tag prism-b12128-d7b2896). The
+# stock image is only valid for a current group-64 Q2_0 file (b11556+),
+# explicitly via --allow-stock; legacy Q2_0 loads silently and is garbage.
 docker_image="${MODEL_ROUTER_BONSAI_IMAGE:-bonsai-llama-4090:sm89}"
 base_file="Ternary-Bonsai-2-27B-PTQ1_0.gguf"
+model_file_override=""
+allow_stock=0
 mmproj_file_name="Ternary-Bonsai-2-27B-mmproj-Q8_0.gguf"
 mmproj_file=""
 
@@ -50,6 +52,7 @@ usage() {
 usage: $(basename -- "$0") [--profile max|duo256|trio256|trio200|duo128|quad128|penta128|hexa128|octo64|vision] [--port N]
        [--host H] [--context N] [--parallel N]
        [--estimate] [--dry-run] [--min-headroom MiB] [--no-vram-check]
+       [--model-file NAME] [--allow-stock]
        [--list] [--help]
        [-- <extra llama-server args...>]
 
@@ -68,6 +71,8 @@ usage: $(basename -- "$0") [--profile max|duo256|trio256|trio200|duo128|quad128|
   --host H        bind host for the log line (container binds 0.0.0.0)
   --context N     override TOTAL context tokens (pool split across slots)
   --parallel N    parallel slots (default: per profile, 1 for max/vision)
+  --model-file NAME  override the weights file (default: PTQ1_0; e.g. PQ2_0/Q2_0)
+  --allow-stock   allow a stock llama.cpp image; only valid with a Q2_0 model
   --mmproj on|off|auto  vision encoder: on (vision profile always on),
                         off, or auto=off (router upgrades on first image)
   --estimate      print VRAM estimate for the resolved setup and exit 0
@@ -118,6 +123,9 @@ while (( $# )); do
     --context=*) ctx_override="${1#--context=}"; shift ;;
     --parallel) parallel_slots="${2:?--parallel needs slots}"; shift 2 ;;
     --parallel=*) parallel_slots="${1#--parallel=}"; shift ;;
+    --model-file) model_file_override="${2:?--model-file needs a name}"; shift 2 ;;
+    --model-file=*) model_file_override="${1#--model-file=}"; shift ;;
+    --allow-stock) allow_stock=1; shift ;;
     --mmproj) mmproj_mode="${2:?--mmproj needs on|off|auto}"; shift 2 ;;
     --mmproj=*) mmproj_mode="${1#--mmproj=}"; shift ;;
     --estimate) estimate_only=1; shift ;;
@@ -137,6 +145,7 @@ while (( $# )); do
   esac
 done
 
+if [[ -n "$model_file_override" ]]; then base_file="$model_file_override"; fi
 gguf_dir="${MODEL_ROUTER_BONSAI_DIR:-$gguf_dir_default}"
 # Slot cache: the router saves warm slots here before stopping the backend and
 # restores them after the next boot (same weights file only). Bound to the
@@ -200,15 +209,21 @@ if ! docker image inspect "$docker_image" >/dev/null 2>&1; then
   printf 'Missing image %s; build it with: %s/Dockerfile\n' "$docker_image" "$root" >&2
   exit 2
 fi
-# Refuse a stock llama.cpp image: it would load Q2_0 silently and emit garbage.
+# PTQ1_0/PQ2_0 need the PrismML ternary build. The current Q2_0 file
+# (group-64 layout) runs on stock llama.cpp from b11556, but only when the
+# caller explicitly opts in: older Q2_0 files load silently and emit garbage.
 if [[ -z "$(docker image inspect -f '{{ index .Config.Labels "org.prismml.ternary" }}' "$docker_image" 2>/dev/null)" ]]; then
-  printf 'error: %s is not a PrismML ternary build (missing label org.prismml.ternary)\n' "$docker_image" >&2
-  printf 'Stock llama.cpp cannot run PTQ1_0/PQ2_0. Use the fork image.\n' >&2
-  exit 4
+  if (( allow_stock )) && [[ "$base_file" == *Q2_0* ]]; then
+    printf 'warning: %s is a stock image; running Q2_0 (requires b11556+ and the current group-64 file).\n' "$docker_image" >&2
+  else
+    printf 'error: %s is not a PrismML ternary build (missing label org.prismml.ternary)\n' "$docker_image" >&2
+    printf 'Stock llama.cpp cannot run PTQ1_0/PQ2_0. Use the fork image (or --allow-stock with Q2_0).\n' >&2
+    exit 4
+  fi
 fi
 if [[ ! -f "$gguf_dir/$base_file" ]]; then
   printf 'Missing model: %s\n' "$gguf_dir/$base_file" >&2
-  printf 'Download the PTQ1_0 GGUF into %s first.\n' "$gguf_dir" >&2
+  printf 'Download the requested GGUF into %s first.\n' "$gguf_dir" >&2
   exit 2
 fi
 if [[ -n "$mmproj_file" && ! -f "$mmproj_file" ]]; then
