@@ -8,7 +8,7 @@
 # and produces garbage. The image gate below is therefore not a convenience.
 #
 # Usage:
-#   serve-bonsai.sh [--profile max|duo256|trio256|trio200|duo128|quad128|penta128|hexa128|octo64|vision]
+#   serve-bonsai.sh [--profile max|duo256|duo200|trio256|trio200|duo128|quad128|penta128|hexa128|octo64|vision]
 #                   [--port N] [--host H] [--context N] [--parallel N]
 #                   [--estimate] [--dry-run] [--min-headroom MiB]
 #                   [--no-vram-check] [--list] [--help]
@@ -17,6 +17,7 @@
 # Profiles (ternary weights ~5.95GB leave room for double the GGUF slots):
 #   max:     1 slot  262K ctx, q4_0 KV
 #   duo256:  2 slots 256K ctx, q4_0 KV            (two full-window sessions)
+#   duo200:  2 slots 200K ctx, q4_0 KV            (two 200K sessions, MTP fits)
 #   trio256: 3 slots 256K ctx, q4_0 KV            (the 24GB ceiling: 4x256K
 #                                                  needs ~25.4 GiB, plus the
 #                                                  ~1.5 GiB the desktop holds)
@@ -48,15 +49,16 @@ mmproj_file=""
 
 usage() {
   cat <<USAGE
-usage: $(basename -- "$0") [--profile max|duo256|trio256|trio200|duo128|quad128|penta128|hexa128|octo64|vision] [--port N]
+usage: $(basename -- "$0") [--profile max|duo256|duo200|trio256|trio200|duo128|quad128|penta128|hexa128|octo64|vision] [--port N]
        [--host H] [--context N] [--parallel N]
        [--estimate] [--dry-run] [--min-headroom MiB] [--no-vram-check]
        [--list] [--help]
        [-- <extra llama-server args...>]
 
-  --profile max|duo256|trio256|trio200|duo128|quad128|penta128|hexa128|octo64|vision  preset (default: quad128)
+  --profile max|duo256|duo200|trio256|trio200|duo128|quad128|penta128|hexa128|octo64|vision  preset (default: quad128)
                             max:     1 slot,  262144 ctx, q4_0 KV
                             duo256:  2 slots, 262144 ctx, q4_0 KV
+                            duo200:  2 slots, 204800 ctx, q4_0 KV
                             trio256: 3 slots, 262144 ctx, q4_0 KV
                             trio200: 3 slots, 204800 ctx, q4_0 KV
                             duo128:  2 slots, 131072 ctx, q4_0 KV
@@ -167,6 +169,9 @@ case "$profile" in
   duo256)
     ctx=524288; slots=2; kv_type="q4_0"
     profile_label="2 slots, 262144 ctx each, q4_0 KV" ;;
+  duo200)
+    ctx=409600; slots=2; kv_type="q4_0"
+    profile_label="2 slots, 204800 ctx each, q4_0 KV" ;;
   trio256)
     ctx=786432; slots=3; kv_type="q4_0"
     profile_label="3 slots, 262144 ctx each, q4_0 KV" ;;
@@ -191,7 +196,7 @@ case "$profile" in
   vision)
     ctx=65536; slots=1; kv_type="q8_0"
     profile_label="1 slot + mmproj, 65536 ctx, q8_0 KV" ;;
-  *) printf 'Unknown --profile: %s (want max|duo256|trio256|trio200|duo128|quad128|penta128|hexa128|octo64|vision)\n' "$profile" >&2; exit 1 ;;
+  *) printf 'Unknown --profile: %s (want max|duo256|duo200|trio256|trio200|duo128|quad128|penta128|hexa128|octo64|vision)\n' "$profile" >&2; exit 1 ;;
 esac
 if [[ -n "$parallel_slots" ]]; then slots="$parallel_slots"; fi
 if [[ -n "$ctx_override" ]]; then ctx="$ctx_override"; fi
@@ -331,7 +336,7 @@ mtp_mode="${MODEL_ROUTER_BONSAI_MTP:-auto}"
 # auto is the set whose measured post-boot free VRAM (RTX 4090, 2026-11-26)
 # stays above the 2 GiB reserve. Outside it: trio200 leaves 1.6 GiB, octo64
 # 0.8 GiB, and penta128/trio256/hexa128 fail to load (cudaMalloc OOM).
-mtp_fits="max duo256 duo128 quad128 vision"
+mtp_fits="max duo256 duo200 duo128 quad128 vision"
 case "$mtp_mode" in
   auto) if [[ " $mtp_fits " == *" $profile "* ]]; then mtp_mode=on; else mtp_mode=off; fi ;;
   on)
