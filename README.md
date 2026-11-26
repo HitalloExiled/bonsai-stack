@@ -1,25 +1,26 @@
 # bonsai-stack
 
-`llama-server` launcher for **Bonsai 2 27B** ternary GGUF
-([prism-ml/Ternary-Bonsai-2-27B-gguf](https://huggingface.co/prism-ml/Ternary-Bonsai-2-27B-gguf))
+`llama-server` launcher for **Bonsai 2.5 27B** ternary GGUF
+([prism-ml/Ternary-Bonsai-2.5-27B-GGUF](https://huggingface.co/prism-ml/Ternary-Bonsai-2.5-27B-GGUF))
 on an RTX 4090, via Docker. Companion to `gguf-stack` (stock llama.cpp) and
 `ninfer-stack`.
 
-- `serve-bonsai.sh` — profiles max/duo256/trio256/duo128/quad128/penta128/hexa128/octo64/vision, VRAM pre-flight gate
+- `serve-bonsai.sh` — profiles max/duo256/trio256/trio200/duo128/quad128/penta128/hexa128/octo64/vision, VRAM pre-flight gate
 - `Dockerfile` — PrismML llama.cpp fork build (CUDA sm_89), labelled `org.prismml.ternary`
-- `llama.cpp/` — PrismML fork submodule, tagged `prism-b10831-9d9efea` (the gitlink is the pin)
+- `llama.cpp/` — PrismML fork submodule, tagged `prism-b12128-d7b2896` (the gitlink is the pin)
 - `models/` — local `.gguf` artifacts (git-ignored)
 
 ## Why a separate stack
 
-The ternary packs (`PTQ1_0` at 1.75 bpw, `PQ2_0` at 2.13 bpw) are
+The ternary packs (`PTQ1_0` at 1.76 bpw, `PQ2_0` at 2.13 bpw) are
 Prism-private ggml types. Stock llama.cpp rejects them — and silently
 mis-loads legacy `Q2_0`, emitting garbage. The launcher refuses any image
 without the `org.prismml.ternary` label (exit 4).
 
 ## Profiles
 
-Ternary weights are ~5.95 GB instead of the Qwen3.8 IQ3_S ~11 GB, so the
+Ternary weights are ~6.23 GB (MTP head included) instead of the Qwen3.8
+IQ3_S ~11 GB, so the
 slot quota doubles at the same 24 GB card budget:
 
 | profile | slots | ctx/slot | total ctx | KV | est. VRAM | measured |
@@ -72,10 +73,10 @@ The frontier at full windows:
 | 7 × 128K | 15.8 GiB | ~23.6 GiB | no (with the desktop) |
 
 The launcher now refuses to start a profile that would leave less than
-`NINFER_MIN_HEADROOM_MIB` free (default **2048**; `--min-headroom` overrides);
+`MODEL_ROUTER_MIN_HEADROOM_MIB` free (default **2048**; `--min-headroom` overrides);
 it warns below the 4 GiB ideal. That means `trio256` and `hexa128` are
 rejected by default — they fit the card but leave ~1.2 GiB, so they need
-`--min-headroom 1024` or `NINFER_NO_VRAM_CHECK=1` to be used deliberately.
+`--min-headroom 1024` or `MODEL_ROUTER_NO_VRAM_CHECK=1` to be used deliberately.
 
 `trio200` is the 3-slot sweet spot for a 2-4 GiB reserve: three concurrent
 200K sessions at ~3.9 GiB free, verified with 3/3 streams and 3 × 8K-token
@@ -91,6 +92,20 @@ Small prompts look slower only because of the fixed ~100 ms first-batch cost
 does not change prefill (`max` 3.2k vs `quad128` 3.2k).
 
 
+## MTP (speculative decoding)
+
+The 2.5 pack carries its own nextn head (`blk.64.nextn.*`), so `--spec-type
+draft-mtp` drafts with the same file — no `-md` and no second weights file.
+The launcher applies the 4090 preset from the model card
+(`--spec-draft-n-min 0 --spec-draft-n-max 3 --spec-draft-p-min 0`, which
+overrides the fork's `n-max 2` default for draft-mtp on CUDA) and disables
+`--min-p` (the card samples at `min_p 0`; llama.cpp defaults to 0.05).
+
+PrismML validated the preset at `-np 1` only, so `MODEL_ROUTER_BONSAI_MTP`
+defaults to `auto`: on for single-slot profiles (`max`, `vision`), off above.
+Set `on`/`off` to override. Measured on the RTX 4090 at `max`: 214.6 t/s with
+MTP against 113.3 t/s without (Bonsai 2 without MTP ran ~106 t/s).
+
 ## Setup
 
 ```bash
@@ -100,18 +115,20 @@ docker build -f Dockerfile \
     --build-arg PRISM_TAG="$(git -C llama.cpp describe --tags --exact-match)" \
     -t bonsai-llama-4090:sm89 .
 
-# 2. ternary weights (5.95 GB + 0.63 GB mmproj)
-hf download prism-ml/Ternary-Bonsai-2-27B-gguf \
-    Ternary-Bonsai-2-27B-PTQ1_0.gguf \
-    Ternary-Bonsai-2-27B-mmproj-Q8_0.gguf --local-dir models
+# 2. ternary weights (6.23 GB, MTP head included, + 0.63 GB mmproj)
+hf download prism-ml/Ternary-Bonsai-2.5-27B-GGUF \
+    Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf \
+    Ternary-Bonsai-2.5-27B-mmproj-Q8_0.gguf --local-dir models
 ```
 
 ## Runtime pin
 
 The submodule gitlink points at the PrismML release tag
-**`prism-b10831-9d9efea`** (2026-10-29, `9d9efea`), the newest `prism-b*`
-build. `git -C llama.cpp describe --tags --exact-match` prints it, and `--version`
-reports `commit 9d9efea`, so the running container can be traced back to the tag.
+**`prism-b12128-d7b2896`** (2026-11-20, `d7b2896`), the first tag with the
+MTP (draft-mtp) preset for this model. `git -C llama.cpp describe --tags` prints
+it, and the image label `org.prismml.tag` plus `--version` (`commit d7b2896`)
+trace the running container back to the tag. Note `describe --exact-match` only
+works when the gitlink sits on the tag commit itself.
 
 The `stable` / `v0.0.1-prism` (2026-03-02) and `v0.0.2-prism` (2026-03-18) tags
 are older than the PTQ1_0 pack: `v0.0.2-prism` does not even contain

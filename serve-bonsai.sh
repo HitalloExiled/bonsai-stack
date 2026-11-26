@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# serve-bonsai.sh: llama-server launcher for the TERNARY Bonsai 2 27B GGUF
+# serve-bonsai.sh: llama-server launcher for the TERNARY Bonsai 2.5 27B GGUF
 # (PrismML fork of llama.cpp, RTX 4090). Companion to gguf-stack/serve-llama.sh
 # (stock llama.cpp) and ninfer-stack/serve.sh.
 #
@@ -37,12 +37,13 @@ export LC_ALL=C LC_NUMERIC=C
 
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 gguf_dir_default="$root/models"
-# Fork build from the llama.cpp/ submodule (tag prism-b10831-9d9efea). Never
+# Fork build from the llama.cpp/ submodule (tag prism-b12128-d7b2896, the
+# first tag with the MTP (draft-mtp) preset for this model). Never
 # point this at a stock ghcr.io/ggml-org image: it loads the legacy Q2_0
 # silently and returns garbage.
 docker_image="${MODEL_ROUTER_BONSAI_IMAGE:-bonsai-llama-4090:sm89}"
-base_file="Ternary-Bonsai-2-27B-PTQ1_0.gguf"
-mmproj_file_name="Ternary-Bonsai-2-27B-mmproj-Q8_0.gguf"
+base_file="Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf"
+mmproj_file_name="Ternary-Bonsai-2.5-27B-mmproj-Q8_0.gguf"
 mmproj_file=""
 
 usage() {
@@ -81,11 +82,14 @@ usage: $(basename -- "$0") [--profile max|duo256|trio256|trio200|duo128|quad128|
 Env:
   MODEL_ROUTER_BONSAI_IMAGE   image tag (default: bonsai-llama-4090:sm89)
   MODEL_ROUTER_BONSAI_DIR     model dir (default: <stack>/models)
+  MODEL_ROUTER_BONSAI_MTP     MTP speculative decoding: auto (default; on for
+                        single-slot profiles, off for multi-slot because the
+                        preset is only validated at -np 1), on, off
   MODEL_ROUTER_SLOT_CACHE_DIR host dir bound to /slot-cache for slot save/restore
                         (default: <stack>/slot-cache)
 
 Ternary g128 weights: {-1,0,+1} per 128 weights, one FP16 scale. Deployed
-size 5.95GB at 1.75 bits/weight, 98.2% of the FP16 benchmark average.
+size 6.23GB at 1.76 bits/weight, MTP head (blk.64.nextn) included.
 KV per-token is q4_0 ~28MiB/1k (same hybrid-attention backbone as Qwen3.8).
 USAGE
 }
@@ -314,12 +318,24 @@ args=(
   # Keep thinking in `reasoning_content` (the tested agent profile uses this;
   # `auto` can leave the thought inline for some templates).
   --reasoning-format deepseek
-  --temp 1.0 --top-p 0.95 --top-k 20 --min-p 0.05
+  --temp 1.0 --top-p 0.95 --top-k 20 --min-p 0
   --slot-save-path /slot-cache
   --host 0.0.0.0 --port "$port"
 )
 if [[ -n "$mmproj_file" ]]; then
   args+=(--mmproj "/models/$(basename -- "$mmproj_file")")
+fi
+mtp_mode="${MODEL_ROUTER_BONSAI_MTP:-auto}"
+case "$mtp_mode" in
+  auto) if (( slots == 1 )); then mtp_mode=on; else mtp_mode=off; fi ;;
+  on|off) ;;
+  *) printf 'Unknown MODEL_ROUTER_BONSAI_MTP: %s (want on|off|auto)\n' "$mtp_mode" >&2
+     exit 1 ;;
+esac
+if [[ "$mtp_mode" == "on" ]]; then
+  # The 2.5 pack ships its own nextn head, so draft-mtp needs no -md.
+  args+=(--spec-type draft-mtp --spec-draft-n-min 0 --spec-draft-n-max 3
+         --spec-draft-p-min 0)
 fi
 if (( slots > 1 )); then
   # Independent per-slot KV arenas: a shared unified cache lets one long
@@ -338,8 +354,8 @@ if [[ "$dry_run" == "1" ]]; then
   exit 0
 fi
 
-printf 'Starting llama-server Bonsai 2 27B ternary (%s) at http://%s:%s/v1\n' \
-  "$profile_label" "$host" "$port"
+printf 'Starting llama-server Bonsai 2.5 27B ternary (%s, MTP %s) at http://%s:%s/v1\n' \
+  "$profile_label" "$mtp_mode" "$host" "$port"
 # Loopback publish: the slot API writes files and must not be reachable from
 # the LAN; the router is local.
 exec docker run --gpus all --rm --init -p "127.0.0.1:$port:$port" \

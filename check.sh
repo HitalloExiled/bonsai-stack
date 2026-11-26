@@ -10,58 +10,68 @@ bash -n "$root/serve-bonsai.sh"
 
 # File math on stubs (needs the fork image for the inspect gate).
 if command -v docker >/dev/null 2>&1 && \
-   docker image inspect "${NINFER_BONSAI_IMAGE:-bonsai-llama-4090:sm89}" >/dev/null 2>&1; then
+   docker image inspect "${MODEL_ROUTER_BONSAI_IMAGE:-bonsai-llama-4090:sm89}" >/dev/null 2>&1; then
   mkdir -- "$tmp/gguf"
-  truncate -s 6G "$tmp/gguf/Ternary-Bonsai-2-27B-PTQ1_0.gguf"
-  truncate -s 700M "$tmp/gguf/Ternary-Bonsai-2-27B-mmproj-Q8_0.gguf"
+  truncate -s 6232818944 "$tmp/gguf/Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf"
+  truncate -s 629246976 "$tmp/gguf/Ternary-Bonsai-2.5-27B-mmproj-Q8_0.gguf"
 
-  NINFER_BONSAI_DIR="$tmp/gguf" NINFER_NO_VRAM_CHECK=1 \
+  MODEL_ROUTER_BONSAI_DIR="$tmp/gguf" MODEL_ROUTER_NO_VRAM_CHECK=1 \
     "$root/serve-bonsai.sh" --profile quad128 --estimate | grep -qE '~[0-9]+ MiB'
-  NINFER_BONSAI_DIR="$tmp/gguf" NINFER_NO_VRAM_CHECK=1 \
+  MODEL_ROUTER_BONSAI_DIR="$tmp/gguf" MODEL_ROUTER_NO_VRAM_CHECK=1 \
     "$root/serve-bonsai.sh" --profile quad128 --dry-run | grep -q -- '--parallel 4'
-  NINFER_BONSAI_DIR="$tmp/gguf" NINFER_NO_VRAM_CHECK=1 \
+  MODEL_ROUTER_BONSAI_DIR="$tmp/gguf" MODEL_ROUTER_NO_VRAM_CHECK=1 \
     "$root/serve-bonsai.sh" --profile quad128 --dry-run | grep -q -- '--no-kv-unified'
-  NINFER_BONSAI_DIR="$tmp/gguf" NINFER_NO_VRAM_CHECK=1 \
+  MODEL_ROUTER_BONSAI_DIR="$tmp/gguf" MODEL_ROUTER_NO_VRAM_CHECK=1 \
     "$root/serve-bonsai.sh" --profile octo64 --dry-run | grep -q -- '--parallel 8'
-  NINFER_BONSAI_DIR="$tmp/gguf" NINFER_NO_VRAM_CHECK=1 \
+  MODEL_ROUTER_BONSAI_DIR="$tmp/gguf" MODEL_ROUTER_NO_VRAM_CHECK=1 \
     "$root/serve-bonsai.sh" --profile max --dry-run | grep -q -- '--parallel 1'
   # Full-window tiers: 2x256K and 3x256K. trio256 is the 24GB ceiling.
-  NINFER_BONSAI_DIR="$tmp/gguf" NINFER_NO_VRAM_CHECK=1 \
+  MODEL_ROUTER_BONSAI_DIR="$tmp/gguf" MODEL_ROUTER_NO_VRAM_CHECK=1 \
     "$root/serve-bonsai.sh" --profile duo256 --dry-run | grep -q -- '--parallel 2'
-  NINFER_BONSAI_DIR="$tmp/gguf" NINFER_NO_VRAM_CHECK=1 \
+  MODEL_ROUTER_BONSAI_DIR="$tmp/gguf" MODEL_ROUTER_NO_VRAM_CHECK=1 \
     "$root/serve-bonsai.sh" --profile duo256 --dry-run | grep -q -- '-c 524288'
-  NINFER_BONSAI_DIR="$tmp/gguf" NINFER_NO_VRAM_CHECK=1 \
+  MODEL_ROUTER_BONSAI_DIR="$tmp/gguf" MODEL_ROUTER_NO_VRAM_CHECK=1 \
     "$root/serve-bonsai.sh" --profile trio256 --dry-run | grep -q -- '--parallel 3'
-  NINFER_BONSAI_DIR="$tmp/gguf" NINFER_NO_VRAM_CHECK=1 \
+  MODEL_ROUTER_BONSAI_DIR="$tmp/gguf" MODEL_ROUTER_NO_VRAM_CHECK=1 \
     "$root/serve-bonsai.sh" --profile trio256 --dry-run | grep -q -- '-c 786432'
   # trio200 keeps 3 slots with ~4 GiB of headroom.
-  NINFER_BONSAI_DIR="$tmp/gguf" NINFER_NO_VRAM_CHECK=1 \
+  MODEL_ROUTER_BONSAI_DIR="$tmp/gguf" MODEL_ROUTER_NO_VRAM_CHECK=1 \
     "$root/serve-bonsai.sh" --profile trio200 --dry-run | grep -q -- '--parallel 3'
-  NINFER_BONSAI_DIR="$tmp/gguf" NINFER_NO_VRAM_CHECK=1 \
+  MODEL_ROUTER_BONSAI_DIR="$tmp/gguf" MODEL_ROUTER_NO_VRAM_CHECK=1 \
     "$root/serve-bonsai.sh" --profile trio200 --dry-run | grep -q -- '-c 614400'
   # 128K ladder: 5 and 6 slots. hexa128 is the 128K ceiling.
-  NINFER_BONSAI_DIR="$tmp/gguf" NINFER_NO_VRAM_CHECK=1 \
+  MODEL_ROUTER_BONSAI_DIR="$tmp/gguf" MODEL_ROUTER_NO_VRAM_CHECK=1 \
     "$root/serve-bonsai.sh" --profile penta128 --dry-run | grep -q -- '--parallel 5'
-  NINFER_BONSAI_DIR="$tmp/gguf" NINFER_NO_VRAM_CHECK=1 \
+  MODEL_ROUTER_BONSAI_DIR="$tmp/gguf" MODEL_ROUTER_NO_VRAM_CHECK=1 \
     "$root/serve-bonsai.sh" --profile penta128 --dry-run | grep -q -- '-c 655360'
-  NINFER_BONSAI_DIR="$tmp/gguf" NINFER_NO_VRAM_CHECK=1 \
+  MODEL_ROUTER_BONSAI_DIR="$tmp/gguf" MODEL_ROUTER_NO_VRAM_CHECK=1 \
     "$root/serve-bonsai.sh" --profile hexa128 --dry-run | grep -q -- '--parallel 6'
-  NINFER_BONSAI_DIR="$tmp/gguf" NINFER_NO_VRAM_CHECK=1 \
+  MODEL_ROUTER_BONSAI_DIR="$tmp/gguf" MODEL_ROUTER_NO_VRAM_CHECK=1 \
     "$root/serve-bonsai.sh" --profile hexa128 --dry-run | grep -q -- '-c 786432'
+  # MTP rides on the model's own nextn head and is gated to single-slot tiers
+  # (PrismML validated the preset at -np 1 only).
+  MODEL_ROUTER_BONSAI_DIR="$tmp/gguf" MODEL_ROUTER_NO_VRAM_CHECK=1 \
+    "$root/serve-bonsai.sh" --profile max --dry-run | grep -q -- '--spec-type draft-mtp'
+  MODEL_ROUTER_BONSAI_DIR="$tmp/gguf" MODEL_ROUTER_NO_VRAM_CHECK=1 \
+    "$root/serve-bonsai.sh" --profile quad128 --dry-run | grep -q -- '--no-kv-unified'
+  ! MODEL_ROUTER_BONSAI_DIR="$tmp/gguf" MODEL_ROUTER_NO_VRAM_CHECK=1 \
+    "$root/serve-bonsai.sh" --profile quad128 --dry-run | grep -q -- '--spec-type'
+  ! MODEL_ROUTER_BONSAI_MTP=off MODEL_ROUTER_BONSAI_DIR="$tmp/gguf" MODEL_ROUTER_NO_VRAM_CHECK=1 \
+    "$root/serve-bonsai.sh" --profile max --dry-run | grep -q -- '--spec-type'
   # trio256 and hexa128 must fit the 24 GB card with the mmproj resident.
-  trio_mib="$(NINFER_BONSAI_DIR="$tmp/gguf" NINFER_NO_VRAM_CHECK=1 \
+  trio_mib="$(MODEL_ROUTER_BONSAI_DIR="$tmp/gguf" MODEL_ROUTER_NO_VRAM_CHECK=1 \
     "$root/serve-bonsai.sh" --profile trio256 --mmproj on --estimate | \
     sed -n 's/.*= ~\([0-9]*\) MiB.*/\1/p')"
   [[ -n "$trio_mib" ]] && (( trio_mib < 24000 ))
-  hexa_mib="$(NINFER_BONSAI_DIR="$tmp/gguf" NINFER_NO_VRAM_CHECK=1 \
+  hexa_mib="$(MODEL_ROUTER_BONSAI_DIR="$tmp/gguf" MODEL_ROUTER_NO_VRAM_CHECK=1 \
     "$root/serve-bonsai.sh" --profile hexa128 --mmproj on --estimate | \
     sed -n 's/.*= ~\([0-9]*\) MiB.*/\1/p')"
   [[ -n "$hexa_mib" ]] && (( hexa_mib < 24000 ))
   # Doubled quota: quad128 must carry twice the total context of duo128.
-  duo="$(NINFER_BONSAI_DIR="$tmp/gguf" NINFER_NO_VRAM_CHECK=1 \
+  duo="$(MODEL_ROUTER_BONSAI_DIR="$tmp/gguf" MODEL_ROUTER_NO_VRAM_CHECK=1 \
     "$root/serve-bonsai.sh" --profile duo128 --dry-run)"
   printf '%s' "$duo" | grep -q -- '-c 262144'
-  NINFER_BONSAI_DIR="$tmp/gguf" NINFER_NO_VRAM_CHECK=1 \
+  MODEL_ROUTER_BONSAI_DIR="$tmp/gguf" MODEL_ROUTER_NO_VRAM_CHECK=1 \
     "$root/serve-bonsai.sh" --profile quad128 --dry-run | grep -q -- '-c 524288'
   # The 2 GiB reserve gate, with a mocked nvidia-smi so it is deterministic.
   # At 24,000 MiB free, trio256 + mmproj needs ~22.5 GiB and would leave
@@ -74,21 +84,21 @@ printf '24000, 24564\n'
 MOCK
   chmod +x "$tmp/bin/nvidia-smi"
   rc=0
-  PATH="$tmp/bin:$PATH" NINFER_BONSAI_DIR="$tmp/gguf" \
+  PATH="$tmp/bin:$PATH" MODEL_ROUTER_BONSAI_DIR="$tmp/gguf" \
     "$root/serve-bonsai.sh" --profile trio256 --mmproj on --dry-run \
     >/dev/null 2>&1 || rc=$?
   [[ "$rc" == "3" ]]
-  PATH="$tmp/bin:$PATH" NINFER_BONSAI_DIR="$tmp/gguf" \
+  PATH="$tmp/bin:$PATH" MODEL_ROUTER_BONSAI_DIR="$tmp/gguf" \
     "$root/serve-bonsai.sh" --profile trio200 --mmproj on --dry-run | \
     grep -q -- '--parallel 3'
-  PATH="$tmp/bin:$PATH" NINFER_BONSAI_DIR="$tmp/gguf" \
+  PATH="$tmp/bin:$PATH" MODEL_ROUTER_BONSAI_DIR="$tmp/gguf" \
     "$root/serve-bonsai.sh" --profile trio256 --mmproj on --min-headroom 1024 \
     --dry-run 2>/dev/null | grep -q -- '--parallel 3'
   # A stock llama.cpp tag must be refused (exit 4), not launched.
   if docker image inspect ghcr.io/ggml-org/llama.cpp:server-cuda-b11854 >/dev/null 2>&1; then
     rc=0
-    NINFER_BONSAI_IMAGE=ghcr.io/ggml-org/llama.cpp:server-cuda-b11854 \
-      NINFER_BONSAI_DIR="$tmp/gguf" NINFER_NO_VRAM_CHECK=1 \
+    MODEL_ROUTER_BONSAI_IMAGE=ghcr.io/ggml-org/llama.cpp:server-cuda-b11854 \
+      MODEL_ROUTER_BONSAI_DIR="$tmp/gguf" MODEL_ROUTER_NO_VRAM_CHECK=1 \
       "$root/serve-bonsai.sh" --profile max --dry-run >/dev/null 2>&1 || rc=$?
     [[ "$rc" == "4" ]]
   fi
