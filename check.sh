@@ -48,16 +48,21 @@ if command -v docker >/dev/null 2>&1 && \
     "$root/serve-bonsai.sh" --profile hexa128 --dry-run | grep -q -- '--parallel 6'
   MODEL_ROUTER_BONSAI_DIR="$tmp/gguf" MODEL_ROUTER_NO_VRAM_CHECK=1 \
     "$root/serve-bonsai.sh" --profile hexa128 --dry-run | grep -q -- '-c 786432'
-  # MTP rides on the model's own nextn head and is gated to single-slot tiers
-  # (PrismML validated the preset at -np 1 only).
-  MODEL_ROUTER_BONSAI_DIR="$tmp/gguf" MODEL_ROUTER_NO_VRAM_CHECK=1 \
-    "$root/serve-bonsai.sh" --profile max --dry-run | grep -q -- '--spec-type draft-mtp'
-  MODEL_ROUTER_BONSAI_DIR="$tmp/gguf" MODEL_ROUTER_NO_VRAM_CHECK=1 \
-    "$root/serve-bonsai.sh" --profile quad128 --dry-run | grep -q -- '--no-kv-unified'
-  ! MODEL_ROUTER_BONSAI_DIR="$tmp/gguf" MODEL_ROUTER_NO_VRAM_CHECK=1 \
-    "$root/serve-bonsai.sh" --profile quad128 --dry-run | grep -q -- '--spec-type'
+    # MTP rides on the model's own nextn head. auto enables it only where a
+  # draft context per slot still leaves the 2 GiB reserve (measured): max,
+  # duo256, duo128, quad128, vision.
+  for p in max duo256 duo128 quad128 vision; do
+    MODEL_ROUTER_BONSAI_DIR="$tmp/gguf" MODEL_ROUTER_NO_VRAM_CHECK=1 \
+      "$root/serve-bonsai.sh" --profile "$p" --dry-run | grep -q -- '--spec-type draft-mtp'
+  done
+  for p in trio256 trio200 penta128 hexa128 octo64; do
+    ! MODEL_ROUTER_BONSAI_DIR="$tmp/gguf" MODEL_ROUTER_NO_VRAM_CHECK=1 \
+      "$root/serve-bonsai.sh" --profile "$p" --dry-run | grep -q -- '--spec-type'
+  done
   ! MODEL_ROUTER_BONSAI_MTP=off MODEL_ROUTER_BONSAI_DIR="$tmp/gguf" MODEL_ROUTER_NO_VRAM_CHECK=1 \
     "$root/serve-bonsai.sh" --profile max --dry-run | grep -q -- '--spec-type'
+  MODEL_ROUTER_BONSAI_MTP=on MODEL_ROUTER_BONSAI_DIR="$tmp/gguf" MODEL_ROUTER_NO_VRAM_CHECK=1 \
+    "$root/serve-bonsai.sh" --profile octo64 --dry-run 2>/dev/null | grep -q -- '--spec-type draft-mtp'
   # trio256 and hexa128 must fit the 24 GB card with the mmproj resident.
   trio_mib="$(MODEL_ROUTER_BONSAI_DIR="$tmp/gguf" MODEL_ROUTER_NO_VRAM_CHECK=1 \
     "$root/serve-bonsai.sh" --profile trio256 --mmproj on --estimate | \

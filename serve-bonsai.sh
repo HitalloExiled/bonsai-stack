@@ -83,8 +83,8 @@ Env:
   MODEL_ROUTER_BONSAI_IMAGE   image tag (default: bonsai-llama-4090:sm89)
   MODEL_ROUTER_BONSAI_DIR     model dir (default: <stack>/models)
   MODEL_ROUTER_BONSAI_MTP     MTP speculative decoding: auto (default; on for
-                        single-slot profiles, off for multi-slot because the
-                        preset is only validated at -np 1), on, off
+                        the profiles that fit with a draft context per slot),
+                        on, off
   MODEL_ROUTER_SLOT_CACHE_DIR host dir bound to /slot-cache for slot save/restore
                         (default: <stack>/slot-cache)
 
@@ -326,9 +326,20 @@ if [[ -n "$mmproj_file" ]]; then
   args+=(--mmproj "/models/$(basename -- "$mmproj_file")")
 fi
 mtp_mode="${MODEL_ROUTER_BONSAI_MTP:-auto}"
+# MTP gives every slot its own draft context, which the pre-flight estimate
+# above does not model: +0.8 to +1.2 GiB per slot, ~+2 to +6 GiB per profile.
+# auto is the set whose measured post-boot free VRAM (RTX 4090, 2026-11-26)
+# stays above the 2 GiB reserve. Outside it: trio200 leaves 1.6 GiB, octo64
+# 0.8 GiB, and penta128/trio256/hexa128 fail to load (cudaMalloc OOM).
+mtp_fits="max duo256 duo128 quad128 vision"
 case "$mtp_mode" in
-  auto) if (( slots == 1 )); then mtp_mode=on; else mtp_mode=off; fi ;;
-  on|off) ;;
+  auto) if [[ " $mtp_fits " == *" $profile "* ]]; then mtp_mode=on; else mtp_mode=off; fi ;;
+  on)
+    if [[ " $mtp_fits " != *" $profile "* ]]; then
+      printf 'warning: MTP does not fit %s (draft contexts push it below the %d MiB reserve or out of VRAM)\n' \
+        "$profile" "$min_headroom" >&2
+    fi ;;
+  off) ;;
   *) printf 'Unknown MODEL_ROUTER_BONSAI_MTP: %s (want on|off|auto)\n' "$mtp_mode" >&2
      exit 1 ;;
 esac

@@ -101,10 +101,28 @@ The launcher applies the 4090 preset from the model card
 overrides the fork's `n-max 2` default for draft-mtp on CUDA) and disables
 `--min-p` (the card samples at `min_p 0`; llama.cpp defaults to 0.05).
 
-PrismML validated the preset at `-np 1` only, so `MODEL_ROUTER_BONSAI_MTP`
-defaults to `auto`: on for single-slot profiles (`max`, `vision`), off above.
-Set `on`/`off` to override. Measured on the RTX 4090 at `max`: 214.6 t/s with
-MTP against 113.3 t/s without (Bonsai 2 without MTP ran ~106 t/s).
+MTP gives every slot its own draft context, which costs 0.8-1.2 GiB per slot
+(~+2 to +6 GiB per profile). The VRAM pre-flight estimate above does not model
+it, so `MODEL_ROUTER_BONSAI_MTP=auto` (the default) is the measured set that
+still leaves the 2 GiB reserve on the RTX 4090: `max`, `duo256`, `duo128`,
+`quad128` and `vision`. `on`/`off` override; forcing `on` elsewhere warns and
+can run the card out of VRAM.
+
+| profile | free VRAM with MTP | decode with | without |
+|---|---|---|---|
+| max (1×256K) | 10.3 GiB | 138 t/s | 103 t/s |
+| duo256 (2×256K) | 4.2 GiB | 123 t/s | — |
+| duo128 (2×128K) | 9.8 GiB | 126 t/s | 102 t/s |
+| quad128 (4×128K) | 3.1 GiB | 130 t/s | 104 t/s |
+| vision (1×64K) | 12.8 GiB | 135 t/s | 104 t/s |
+| trio200 (3×200K) | 1.6 GiB — off | 141 t/s | 101 t/s |
+| octo64 (8×64K) | 0.8 GiB — off | 122 t/s | 104 t/s |
+| trio256 / penta128 / hexa128 | OOM at load — off | — | 102-104 t/s |
+
+PrismML's 214.6 t/s (against 113.3 without) is the card's own benchmark;
+here, at the launcher's sampling (`temp 1.0`), draft acceptance settles around
+0.32 on prose, so the real gain is ~+20-30% at temp 1.0 and ~2x at temp 0
+(acceptance ~0.59 on code).
 
 ## Setup
 
