@@ -76,6 +76,34 @@ if command -v docker >/dev/null 2>&1 && \
     "$root/serve-bonsai.sh" --profile trio256 --dry-run | grep -q -- 'LLAMA_MTP_PREFILL_LEAN'
   GGML_CUDA_PREFILL_OPT=1 MODEL_ROUTER_BONSAI_DIR="$tmp/gguf" MODEL_ROUTER_NO_VRAM_CHECK=1 \
     "$root/serve-bonsai.sh" --profile max --dry-run | grep -q -- 'GGML_CUDA_PREFILL_OPT=1'
+  # KV type override (experiment): default q4_0, env and experiment.env apply,
+  # env wins over the file, unknown values fail, and the estimate halves the KV.
+  MODEL_ROUTER_BONSAI_DIR="$tmp/gguf" MODEL_ROUTER_NO_VRAM_CHECK=1 \
+    "$root/serve-bonsai.sh" --profile duo200 --dry-run | grep -q -- '--cache-type-k q4_0'
+  MODEL_ROUTER_BONSAI_KV_TYPE=pq2_0m MODEL_ROUTER_BONSAI_DIR="$tmp/gguf" MODEL_ROUTER_NO_VRAM_CHECK=1 \
+    "$root/serve-bonsai.sh" --profile duo200 --dry-run | grep -q -- '--cache-type-k pq2_0m'
+  MODEL_ROUTER_BONSAI_KV_TYPE=pq2_0m MODEL_ROUTER_BONSAI_DIR="$tmp/gguf" MODEL_ROUTER_NO_VRAM_CHECK=1 \
+    "$root/serve-bonsai.sh" --profile duo200 --dry-run | grep -q -- '--cache-type-v pq2_0m'
+  rc=0
+  MODEL_ROUTER_BONSAI_KV_TYPE=bogus MODEL_ROUTER_BONSAI_DIR="$tmp/gguf" MODEL_ROUTER_NO_VRAM_CHECK=1 \
+    "$root/serve-bonsai.sh" --profile duo200 --dry-run >/dev/null 2>&1 || rc=$?
+  [[ "$rc" == "1" ]]
+  printf 'MODEL_ROUTER_BONSAI_KV_TYPE=q4_0\nMODEL_ROUTER_BONSAI_MTP=off\nBOGUS=1\n' > "$tmp/experiment.env"
+  MODEL_ROUTER_BONSAI_EXPERIMENT_ENV="$tmp/experiment.env" MODEL_ROUTER_BONSAI_DIR="$tmp/gguf" \
+    MODEL_ROUTER_NO_VRAM_CHECK=1 \
+    "$root/serve-bonsai.sh" --profile duo200 --dry-run 2>/dev/null | grep -q -- '--cache-type-k q4_0'
+  ! MODEL_ROUTER_BONSAI_EXPERIMENT_ENV="$tmp/experiment.env" MODEL_ROUTER_BONSAI_DIR="$tmp/gguf" \
+    MODEL_ROUTER_NO_VRAM_CHECK=1 \
+    "$root/serve-bonsai.sh" --profile max --dry-run 2>/dev/null | grep -q -- '--spec-type'
+  printf 'MODEL_ROUTER_BONSAI_KV_TYPE=q4_0\n' > "$tmp/experiment.env"
+  MODEL_ROUTER_BONSAI_KV_TYPE=pq2_0m MODEL_ROUTER_BONSAI_EXPERIMENT_ENV="$tmp/experiment.env" \
+    MODEL_ROUTER_BONSAI_DIR="$tmp/gguf" MODEL_ROUTER_NO_VRAM_CHECK=1 \
+    "$root/serve-bonsai.sh" --profile duo200 --dry-run | grep -q -- '--cache-type-k pq2_0m'
+  # pq2_0m: raw block ratio is half (9 MiB/1k), but the f16 MMA prefill scratch
+  # makes the measured effective cost 12.8 MiB/1k: duo200 400K -> 5120 MiB.
+  MODEL_ROUTER_BONSAI_KV_TYPE=pq2_0m MODEL_ROUTER_BONSAI_DIR="$tmp/gguf" \
+    MODEL_ROUTER_NO_VRAM_CHECK=1 \
+    "$root/serve-bonsai.sh" --profile duo200 --estimate | grep -q -- 'kv ~5120 MiB'
   # trio256 and hexa128 must fit the 24 GB card with the mmproj resident.
   trio_mib="$(MODEL_ROUTER_BONSAI_DIR="$tmp/gguf" MODEL_ROUTER_NO_VRAM_CHECK=1 \
     "$root/serve-bonsai.sh" --profile trio256 --mmproj on --estimate | \

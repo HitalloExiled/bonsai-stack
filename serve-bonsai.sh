@@ -87,6 +87,11 @@ Env:
   MODEL_ROUTER_BONSAI_MTP     MTP speculative decoding: auto (default; on for
                         the profiles that fit with a draft context per slot),
                         on, off
+  MODEL_ROUTER_BONSAI_KV_TYPE KV cache type override (experiment): q4_0 (the
+                        per-profile default), q8_0, pq2_0m
+  MODEL_ROUTER_BONSAI_EXPERIMENT_ENV  KEY=VALUE file with the two overrides
+                        above, for A/B runs without a service restart
+                        (default: <stack>/experiment.env; git-ignored)
   MODEL_ROUTER_SLOT_CACHE_DIR host dir bound to /slot-cache for slot save/restore
                         (default: <stack>/slot-cache)
 
@@ -202,6 +207,37 @@ esac
 if [[ -n "$parallel_slots" ]]; then slots="$parallel_slots"; fi
 if [[ -n "$ctx_override" ]]; then ctx="$ctx_override"; fi
 
+# Experiment overrides. MODEL_ROUTER_BONSAI_KV_TYPE wins; otherwise an optional
+# KEY=VALUE file (default experiment.env next to this script, git-ignored) may
+# set the KV type and the MTP mode, so an A/B measurement does not need a
+# service restart. Only the two whitelisted keys are read; every applied key is
+# logged so a forgotten file cannot change a boot silently.
+exp_file="${MODEL_ROUTER_BONSAI_EXPERIMENT_ENV:-$root/experiment.env}"
+if [[ -f "$exp_file" ]]; then
+  while IFS='=' read -r exp_key exp_val || [[ -n "${exp_key:-}" ]]; do
+    exp_val="${exp_val%$'\r'}"
+    [[ -z "$exp_key" || "$exp_key" == \#* ]] && continue
+    case "$exp_key" in
+      MODEL_ROUTER_BONSAI_KV_TYPE|MODEL_ROUTER_BONSAI_MTP)
+        if [[ -z "${!exp_key:-}" ]]; then
+          printf 'warning: %s=%s from %s\n' "$exp_key" "$exp_val" "$exp_file" >&2
+          export "$exp_key=$exp_val"
+        fi ;;
+      *) printf 'warning: ignoring %s in %s\n' "$exp_key" "$exp_file" >&2 ;;
+    esac
+  done < "$exp_file"
+fi
+case "${MODEL_ROUTER_BONSAI_KV_TYPE:-}" in
+  "") ;;
+  q4_0|q8_0|pq2_0m)
+    kv_type="$MODEL_ROUTER_BONSAI_KV_TYPE"
+    profile_label="${profile_label% * KV} $kv_type KV"
+    ;;
+  *) printf 'Unknown MODEL_ROUTER_BONSAI_KV_TYPE: %s (want q4_0|q8_0|pq2_0m)\n' \
+       "$MODEL_ROUTER_BONSAI_KV_TYPE" >&2
+     exit 1 ;;
+esac
+
 if ! command -v docker >/dev/null 2>&1; then
   printf 'error: docker not found\n' >&2
   exit 2
@@ -233,10 +269,18 @@ fi
 # Measured: 1x256K + mmproj = 12,222 MiB; 4x128K = 16.5 GiB; 8x64K = 17.0 GiB.
 # The old 28/96 numbers overestimated by ~55% and would have wrongly rejected
 # the 3x256K profile in the VRAM gate.
+#
+# pq2_0m packs 36 B / 128 values (half of q4_0's 18 B / 32), but the measured
+# net cost on duo200 (2026-12-02) is 12.8 MiB/1k, not 9: the fork has no native
+# pq2 MMA FlashAttention case (only q4_0/q8_0 in fattn-mma-f16.cuh), so the MMA
+# prefill path copies K/V to f16 and that scratch (~1.5 GiB at 400K) eats most
+# of the saving. Use the measured effective number in the gate, not the block
+# ratio, or pq2 boots under-reserve by ~1.5 GiB.
 kv_mib_per_1k() {
   case "$1" in
     q8_0) printf '34' ;;
     q4_0) printf '18' ;;
+    pq2_0m) printf '12.8' ;;
     *) printf '34' ;;
   esac
 }

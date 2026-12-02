@@ -125,9 +125,8 @@ here: `--checkpoint-every-nt` (default 0 — extra checkpoints cost slot-file
 space and there is no divergent-tool-output case measured yet),
 `--spec-draft-window` (0 = full draft history; the draft context is ~437 MiB
 per slot and the tightest MTP tier still leaves 6.5 GiB free), `pq2_0m`
-(`q4_0` KV; 2-bit KV trades quality for memory we do not need), and
-`GGML_CUDA_PREFILL_OPT` (unset; the +17% prefill above comes from the default
-kernels).
+(measured below: -40% decode, so `q4_0` stays), and `GGML_CUDA_PREFILL_OPT`
+(unset; the +17% prefill above comes from the default kernels).
 
 MTP gives every slot its own draft context, which costs 0.8-1.2 GiB per slot
 (~+2 to +6 GiB per profile). The VRAM pre-flight estimate above does not model
@@ -152,6 +151,46 @@ PrismML's 214.6 t/s (against 113.3 without) is the card's own benchmark;
 here, at the launcher's sampling (`temp 1.0`), draft acceptance settles around
 0.32 on prose, so the real gain is ~+20-30% at temp 1.0 and ~2x at temp 0
 (acceptance ~0.59 on code).
+
+## KV cache type: pq2_0m measured (2026-12-02)
+
+`pq2_0m` packs 36 B per 128 values against `q4_0`'s 18 B per 32, i.e. exactly
+half the KV, and the image compiles the `pq2_0m-pq2_0m` FlashAttention **vec**
+kernels. A/B on `duo200` (2 × 200K, MTP on), same probe, same seed:
+
+| | `q4_0` | `pq2_0m` | delta |
+|---|---|---|---|
+| GPU used after boot | 18.0 GiB | 15.6 GiB | **+2.1 GiB free** |
+| free VRAM | 6.4 GiB | 8.4 GiB | +2.0 GiB |
+| cold prefill, 111,116 tok | 2,122 tok/s (52.4 s) | 2,229 tok/s (49.9 s) | +5.0% |
+| greedy decode at 111K | 121.5 tok/s | 73.4 tok/s | **-39.6%** |
+| needle, 3 codes at 10/50/90% | 6/6 | 6/6 | equal |
+| logprob top-1 (32 tok) | 32/32 | 31/32 (96.9%) | mean dlogprob 0.044 |
+| greedy short prompts identical | — | 3/6 | tool-call JSON came out `"tool"` instead of `"name"` |
+
+The memory saving is **not** the 3.6 GiB the block math promises, and the
+reason is in the fork: `ggml_cuda_fattn_mma_kv_native()` accepts only
+`q4_0`/`q8_0` (`ggml/src/ggml-cuda/fattn-mma-f16.cuh:385`). Decode with
+`pq2_0m` therefore has no native MMA case and falls back to the vec kernel
+(`fattn.cu:713`), which is why it is ~40% slower at depth; prefill goes through
+the MMA_F16 kernel and copies K/V to f16 on each call, and that scratch eats
+most of the half-cache saving. The gate now uses the measured effective
+**12.8 MiB/1k** for `pq2_0m` (not 9), so a future boot cannot under-reserve.
+
+Verdict: `q4_0` stays the default for every tier. `pq2_0m` remains available
+only as an explicit experiment:
+
+```bash
+# A/B without a service restart: both keys are whitelisted, git-ignored file
+printf 'MODEL_ROUTER_BONSAI_KV_TYPE=pq2_0m\n' > experiment.env   # remove after
+# or for one boot:
+MODEL_ROUTER_BONSAI_KV_TYPE=pq2_0m ./serve-bonsai.sh --profile duo200
+```
+
+`MODEL_ROUTER_BONSAI_EXPERIMENT_ENV` points at another file, and every applied
+key is echoed on boot. The `trio200`+MTP payoff (3 × 200K under MTP) was not
+run: it was conditional on the speed/memory gates, and decode missed the
+-5% bar by a wide margin.
 
 ## Setup
 
