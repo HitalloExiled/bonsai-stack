@@ -38,8 +38,8 @@ export LC_ALL=C LC_NUMERIC=C
 
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 gguf_dir_default="$root/models"
-# Fork build from the llama.cpp/ submodule (tag prism-b12128-d7b2896, the
-# first tag with the MTP (draft-mtp) preset for this model). Never
+# Fork build from the llama.cpp/ submodule (pin 43f31f4, 30 commits past the
+# prism-b12232 tag; first tag with the MTP (draft-mtp) preset was b12128). Never
 # point this at a stock ghcr.io/ggml-org image: it loads the legacy Q2_0
 # silently and returns garbage.
 docker_image="${MODEL_ROUTER_BONSAI_IMAGE:-bonsai-llama-4090:sm89}"
@@ -148,7 +148,8 @@ gguf_dir="${MODEL_ROUTER_BONSAI_DIR:-$gguf_dir_default}"
 # restores them after the next boot (same weights file only). Bound to the
 # container so `--slot-save-path` has a writable directory; the router is the
 # only client of the slot API and never proxies it. The Bonsai image must be
-# built from prism-b12128+ (checkpoint appendix in the slot file).
+# built from prism-b12128+ (checkpoint appendix in the slot file) — the
+# current pin 43f31f4 is far past that.
 slot_dir="${MODEL_ROUTER_SLOT_CACHE_DIR:-$root/slot-cache}"
 mkdir -p "$slot_dir"
 # Multimodal is lazy: the mmproj encoder (+0.63GB resident) loads only for the
@@ -362,9 +363,26 @@ if (( ${#passthrough[@]} )); then
   args+=("${passthrough[@]}")
 fi
 
+# Environment for the container. `docker run` does not inherit the host
+# environment, so every llama.cpp getenv() switch has to be passed explicitly.
+env_args=()
+if [[ "$mtp_mode" == "on" ]]; then
+  # Lean prefill for the MTP draft head (Prism b12220+): the held draft batch
+  # runs while the target batch computes. Set LLAMA_MTP_PREFILL_LEAN=0 to opt
+  # out; unset means on for the tiers that carry MTP.
+  env_args+=(-e "LLAMA_MTP_PREFILL_LEAN=${LLAMA_MTP_PREFILL_LEAN:-1}")
+fi
+if [[ -n "${GGML_CUDA_PREFILL_OPT:-}" ]]; then
+  # Opt-in prefill kernels outside Hopper (Ada/RTX 4090 experiment). Unset
+  # keeps the build default; outputs can differ in the last bits.
+  env_args+=(-e "GGML_CUDA_PREFILL_OPT=$GGML_CUDA_PREFILL_OPT")
+fi
+
 if [[ "$dry_run" == "1" ]]; then
-  printf 'docker run --gpus all --rm -p 127.0.0.1:%s:%s -v %s:/models:ro -v %s:/slot-cache %s' \
-    "$port" "$port" "$gguf_dir" "$slot_dir" "$docker_image"
+  printf 'docker run --gpus all --rm -p 127.0.0.1:%s:%s -v %s:/models:ro -v %s:/slot-cache' \
+    "$port" "$port" "$gguf_dir" "$slot_dir"
+  printf ' %q' "${env_args[@]}"
+  printf ' %s' "$docker_image"
   printf ' %q' "${args[@]}"
   printf '\n'
   exit 0
@@ -376,4 +394,4 @@ printf 'Starting llama-server Bonsai 2.5 27B ternary (%s, MTP %s) at http://%s:%
 # the LAN; the router is local.
 exec docker run --gpus all --rm --init -p "127.0.0.1:$port:$port" \
   -v "$gguf_dir:/models:ro" -v "$slot_dir:/slot-cache" \
-  "$docker_image" "${args[@]}"
+  "${env_args[@]}" "$docker_image" "${args[@]}"

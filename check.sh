@@ -68,6 +68,14 @@ if command -v docker >/dev/null 2>&1 && \
     "$root/serve-bonsai.sh" --profile max --dry-run | grep -q -- '--spec-type'
   MODEL_ROUTER_BONSAI_MTP=on MODEL_ROUTER_BONSAI_DIR="$tmp/gguf" MODEL_ROUTER_NO_VRAM_CHECK=1 \
     "$root/serve-bonsai.sh" --profile octo64 --dry-run 2>/dev/null | grep -q -- '--spec-type draft-mtp'
+  # docker run does not inherit the host env: the launcher must forward the
+  # switches llama.cpp reads via getenv(), and only where they apply.
+  MODEL_ROUTER_BONSAI_DIR="$tmp/gguf" MODEL_ROUTER_NO_VRAM_CHECK=1 \
+    "$root/serve-bonsai.sh" --profile max --dry-run | grep -q -- 'LLAMA_MTP_PREFILL_LEAN=1'
+  ! MODEL_ROUTER_BONSAI_DIR="$tmp/gguf" MODEL_ROUTER_NO_VRAM_CHECK=1 \
+    "$root/serve-bonsai.sh" --profile trio256 --dry-run | grep -q -- 'LLAMA_MTP_PREFILL_LEAN'
+  GGML_CUDA_PREFILL_OPT=1 MODEL_ROUTER_BONSAI_DIR="$tmp/gguf" MODEL_ROUTER_NO_VRAM_CHECK=1 \
+    "$root/serve-bonsai.sh" --profile max --dry-run | grep -q -- 'GGML_CUDA_PREFILL_OPT=1'
   # trio256 and hexa128 must fit the 24 GB card with the mmproj resident.
   trio_mib="$(MODEL_ROUTER_BONSAI_DIR="$tmp/gguf" MODEL_ROUTER_NO_VRAM_CHECK=1 \
     "$root/serve-bonsai.sh" --profile trio256 --mmproj on --estimate | \
