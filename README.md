@@ -92,6 +92,16 @@ Small prompts look slower only because of the fixed ~100 ms first-batch cost
 (~850 tok/s at 91 tokens), which the GGUF stack pays identically. Slot count
 does not change prefill (`max` 3.2k vs `quad128` 3.2k).
 
+At long context the `43f31f4` pin (GQA-6 prefill FA + PTQ1_0 L2 prefetch) is
+what moves the needle. Cold 111K-token prompt, three runs: **2.10k tok/s
+(52.7-53.0 s) on `duo200`** and 2.15k tok/s (51.7 s) on `max`, against
+1.79k tok/s (62.0 s) on the `prism-b12128` image — about +17%. A 205K-token
+prompt on `max` prefills at 1.64k tok/s (125 s). Decode holds: 115-116 tok/s
+at 111K on `duo200`, 121 tok/s on `max`, and 98-102 tok/s at 205K on `max`.
+MTP acceptance on prose at that depth is 0.44-0.58, above the older image's
+~0.32. The new CUDA kernels cost nothing in VRAM: post-boot free memory is
+unchanged (10.1 GiB on `max`, 6.5 GiB on `duo200`, 12.8 GiB on `vision`).
+
 
 ## MTP (speculative decoding)
 
@@ -109,6 +119,15 @@ read with `getenv()` inside the container, so `serve-bonsai.sh` forwards it
 explicitly with `docker run -e`; `LLAMA_MTP_PREFILL_LEAN=0` opts out.
 `GGML_CUDA_PREFILL_OPT` is forwarded the same way when set on the host, but is
 left unset by default until it is measured on Ada.
+
+Everything else the b12232 line added stays off until it has a measured win
+here: `--checkpoint-every-nt` (default 0 — extra checkpoints cost slot-file
+space and there is no divergent-tool-output case measured yet),
+`--spec-draft-window` (0 = full draft history; the draft context is ~437 MiB
+per slot and the tightest MTP tier still leaves 6.5 GiB free), `pq2_0m`
+(`q4_0` KV; 2-bit KV trades quality for memory we do not need), and
+`GGML_CUDA_PREFILL_OPT` (unset; the +17% prefill above comes from the default
+kernels).
 
 MTP gives every slot its own draft context, which costs 0.8-1.2 GiB per slot
 (~+2 to +6 GiB per profile). The VRAM pre-flight estimate above does not model
@@ -162,6 +181,10 @@ The build therefore passes `PRISM_TAG` explicitly with `describe --tags`
 (no `--exact-match`): that flag fails on a commit that is not itself a tag, and
 the Dockerfile only stamps the string for provenance — the gitlink is still the
 build input.
+
+The pre-upgrade image is kept as **`bonsai-llama-4090:sm89-prev`**
+(`prism-b12128-d7b2896`, image `99e530fb`); `docker tag` it back to `:sm89` to
+roll back the runtime without touching the gitlinks.
 
 The `stable` / `v0.0.1-prism` (2026-03-02) and `v0.0.2-prism` (2026-03-18) tags
 are older than the PTQ1_0 pack: `v0.0.2-prism` does not even contain
