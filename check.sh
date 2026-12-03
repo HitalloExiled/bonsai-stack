@@ -73,10 +73,17 @@ if command -v docker >/dev/null 2>&1 && \
     "$root/serve-bonsai.sh" --profile hexa128 --dry-run | grep -q -- '--parallel 6'
   MODEL_ROUTER_BONSAI_DIR="$tmp/gguf" MODEL_ROUTER_NO_VRAM_CHECK=1 \
     "$root/serve-bonsai.sh" --profile hexa128 --dry-run | grep -q -- '-c 786432'
+  # hexa64: 6x64K, the 64K tier that carries MTP (the octo64 shape minus two
+  # slots, which is what buys the draft contexts).
+  MODEL_ROUTER_BONSAI_DIR="$tmp/gguf" MODEL_ROUTER_NO_VRAM_CHECK=1 \
+    "$root/serve-bonsai.sh" --profile hexa64 --dry-run | grep -q -- '--parallel 6'
+  MODEL_ROUTER_BONSAI_DIR="$tmp/gguf" MODEL_ROUTER_NO_VRAM_CHECK=1 \
+    "$root/serve-bonsai.sh" --profile hexa64 --dry-run | grep -q -- '-c 393216'
     # MTP rides on the model's own nextn head. auto enables it only where a
-  # draft context per slot still leaves the 2 GiB reserve (measured): max,
-  # duo256, duo200, duo128, quad128, vision.
-  for p in max duo256 duo200 duo128 quad128 vision; do
+  # draft context per slot still leaves the 2 GiB reserve (measured: max,
+  # duo256, duo200, duo128, quad128, vision; hexa64 derived from the same
+  # per-slot draft cost).
+  for p in max duo256 duo200 duo128 quad128 hexa64 vision; do
     MODEL_ROUTER_BONSAI_DIR="$tmp/gguf" MODEL_ROUTER_NO_VRAM_CHECK=1 \
       "$root/serve-bonsai.sh" --profile "$p" --dry-run | grep -q -- '--spec-type draft-mtp'
   done

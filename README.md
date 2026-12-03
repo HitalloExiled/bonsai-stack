@@ -5,7 +5,7 @@
 on an RTX 4090, via Docker. Companion to `gguf-stack` (stock llama.cpp) and
 `ninfer-stack`.
 
-- `serve-bonsai.sh` — profiles max/duo256/duo200/trio256/trio200/duo128/quad128/penta128/hexa128/octo64/vision, VRAM pre-flight gate
+- `serve-bonsai.sh` — profiles max/duo256/duo200/trio256/trio200/duo128/quad128/penta128/hexa128/hexa64/octo64/vision, VRAM pre-flight gate
 - `Dockerfile` — PrismML llama.cpp fork build (CUDA sm_89), labelled `org.prismml.ternary`
 - `llama.cpp/` — PrismML fork submodule at `prism-b12232-f702476` + 30 commits (`43f31f4`, the gitlink is the pin)
 - `models/` — local `.gguf` artifacts (git-ignored)
@@ -34,6 +34,7 @@ slot quota doubles at the same 24 GB card budget:
 | `quad128` | 4 | 131072 | 512K | q4_0 | ~16.5 GiB | 16.5 GiB |
 | `penta128` | 5 | 131072 | 640K | q4_0 | ~19.4 GiB | 18.8 GiB (+mmproj) |
 | `hexa128` | 6 | 131072 | 768K | q4_0 | ~21.2 GiB | 21.2 GiB (+mmproj) |
+| `hexa64` | 6 | 65536 | 384K | q4_0 | ~14.7 GiB | ~19.5 GiB (+MTP, est.) |
 | `octo64` | 8 | 65536 | 512K | q4_0 | ~17.0 GiB | 17.0 GiB |
 | `vision` | 1 | 65536 | 64K + mmproj | q8_0 | ~9.8 GiB | — |
 
@@ -144,6 +145,7 @@ can run the card out of VRAM.
 | quad128 (4×128K) | 3.1 GiB | 130 t/s | 104 t/s |
 | vision (1×64K) | 12.8 GiB | 135 t/s | 104 t/s |
 | trio200 (3×200K) | 1.6 GiB — off | 141 t/s | 101 t/s |
+| hexa64 (6×64K) | ~3.5 GiB (est.) | ~122 t/s (est.) | 104 t/s |
 | octo64 (8×64K) | 0.8 GiB — off | 122 t/s | 104 t/s |
 | trio256 / penta128 / hexa128 | OOM at load — off | — | 102-104 t/s |
 

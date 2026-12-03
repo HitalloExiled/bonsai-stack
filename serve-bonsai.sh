@@ -8,7 +8,7 @@
 # and produces garbage. The image gate below is therefore not a convenience.
 #
 # Usage:
-#   serve-bonsai.sh [--profile max|duo256|duo200|trio256|trio200|duo128|quad128|penta128|hexa128|octo64|vision]
+#   serve-bonsai.sh [--profile max|duo256|duo200|trio256|trio200|duo128|quad128|penta128|hexa128|hexa64|octo64|vision]
 #                   [--port N] [--host H] [--context N] [--parallel N]
 #                   [--estimate] [--dry-run] [--min-headroom MiB]
 #                   [--no-vram-check] [--list] [--help] [--slot-key]
@@ -27,7 +27,10 @@
 #   penta128:5 slots 128K ctx, q4_0 KV            (~19.5 GiB with mmproj)
 #   hexa128: 6 slots 128K ctx, q4_0 KV            (128K ceiling: 7 would need
 #                                                  ~24.2 GiB + desktop)
-#   octo64:  8 slots  64K ctx, q4_0 KV            (= 2x gguf-quad quota)
+#   hexa64:  6 slots  64K ctx, q4_0 KV            (64K tier with MTP: ~3.5 GiB
+#                                                  free after the draft contexts)
+#   octo64:  8 slots  64K ctx, q4_0 KV            (= 2x gguf-quad quota; MTP
+#                                                  fits but leaves only ~0.8 GiB)
 #   vision:  1 slot   64K ctx, q8_0 KV + mmproj
 #
 # Exit codes: 0 ok, 1 usage, 2 missing image/model, 3 insufficient VRAM,
@@ -49,13 +52,13 @@ mmproj_file=""
 
 usage() {
   cat <<USAGE
-usage: $(basename -- "$0") [--profile max|duo256|duo200|trio256|trio200|duo128|quad128|penta128|hexa128|octo64|vision] [--port N]
+usage: $(basename -- "$0") [--profile max|duo256|duo200|trio256|trio200|duo128|quad128|penta128|hexa128|hexa64|octo64|vision] [--port N]
        [--host H] [--context N] [--parallel N]
        [--estimate] [--dry-run] [--min-headroom MiB] [--no-vram-check]
        [--list] [--help] [--slot-key]
        [-- <extra llama-server args...>]
 
-  --profile max|duo256|duo200|trio256|trio200|duo128|quad128|penta128|hexa128|octo64|vision  preset (default: quad128)
+  --profile max|duo256|duo200|trio256|trio200|duo128|quad128|penta128|hexa128|hexa64|octo64|vision  preset (default: quad128)
                             max:     1 slot,  262144 ctx, q4_0 KV
                             duo256:  2 slots, 262144 ctx, q4_0 KV
                             duo200:  2 slots, 204800 ctx, q4_0 KV
@@ -65,6 +68,7 @@ usage: $(basename -- "$0") [--profile max|duo256|duo200|trio256|trio200|duo128|q
                             quad128: 4 slots, 131072 ctx, q4_0 KV
                             penta128:5 slots, 131072 ctx, q4_0 KV
                             hexa128: 6 slots, 131072 ctx, q4_0 KV
+                            hexa64:  6 slots,  65536 ctx, q4_0 KV
                             octo64:  8 slots,  65536 ctx, q4_0 KV
                             vision:  1 slot,   65536 ctx, q8_0 KV + mmproj
   --port N        listen port (default: 18091)
@@ -123,7 +127,7 @@ passthrough=()
 while (( $# )); do
   case "$1" in
     --help|-h) usage; exit 0 ;;
-    --profile) profile="${2:?--profile needs max|duo128|quad128|octo64|vision}"; shift 2 ;;
+    --profile) profile="${2:?--profile needs max|duo256|duo200|trio256|trio200|duo128|quad128|penta128|hexa128|hexa64|octo64|vision}"; shift 2 ;;
     --profile=*) profile="${1#--profile=}"; shift ;;
     --port) port="${2:?--port needs a value}"; shift 2 ;;
     --port=*) port="${1#--port=}"; shift ;;
@@ -201,13 +205,16 @@ case "$profile" in
   hexa128)
     ctx=786432; slots=6; kv_type="q4_0"
     profile_label="6 slots, 131072 ctx each, q4_0 KV" ;;
+  hexa64)
+    ctx=393216; slots=6; kv_type="q4_0"
+    profile_label="6 slots, 65536 ctx each, q4_0 KV" ;;
   octo64)
     ctx=524288; slots=8; kv_type="q4_0"
     profile_label="8 slots, 65536 ctx each, q4_0 KV" ;;
   vision)
     ctx=65536; slots=1; kv_type="q8_0"
     profile_label="1 slot + mmproj, 65536 ctx, q8_0 KV" ;;
-  *) printf 'Unknown --profile: %s (want max|duo256|duo200|trio256|trio200|duo128|quad128|penta128|hexa128|octo64|vision)\n' "$profile" >&2; exit 1 ;;
+  *) printf 'Unknown --profile: %s (want max|duo256|duo200|trio256|trio200|duo128|quad128|penta128|hexa128|hexa64|octo64|vision)\n' "$profile" >&2; exit 1 ;;
 esac
 if [[ -n "$parallel_slots" ]]; then slots="$parallel_slots"; fi
 if [[ -n "$ctx_override" ]]; then ctx="$ctx_override"; fi
@@ -251,7 +258,10 @@ mtp_mode="${MODEL_ROUTER_BONSAI_MTP:-auto}"
 # auto is the set whose measured post-boot free VRAM (RTX 4090, 2026-11-26)
 # stays above the 2 GiB reserve. Outside it: trio200 leaves 1.6 GiB, octo64
 # 0.8 GiB, and penta128/trio256/hexa128 fail to load (cudaMalloc OOM).
-mtp_fits="max duo256 duo200 duo128 quad128 vision"
+# hexa64 (6x64K) is the 64K tier that carries MTP with headroom: the measured
+# ~0.84 GiB draft cost per slot leaves ~3.5 GiB free (derived from the octo64
+# and quad128 measurements; not booted with MTP yet).
+mtp_fits="max duo256 duo200 duo128 quad128 hexa64 vision"
 case "$mtp_mode" in
   auto) if [[ " $mtp_fits " == *" $profile "* ]]; then mtp_mode=on; else mtp_mode=off; fi ;;
   on)
