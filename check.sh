@@ -8,6 +8,26 @@ trap 'rm -rf -- "$tmp"' EXIT
 
 bash -n "$root/serve-bonsai.sh"
 
+# Slot key: a dump is valid only for its exact boot geometry. The key must be
+# stable, scoped (weights file alone is not enough), and available before the
+# image/model gates because the router asks for it at stop/boot time.
+mkdir -p "$tmp/slot-cache"
+slot_key() {
+  MODEL_ROUTER_BONSAI_DIR="$tmp/no-model" \
+    MODEL_ROUTER_SLOT_CACHE_DIR="$tmp/slot-cache" \
+    "$root/serve-bonsai.sh" "$@"
+}
+quad_key="$(slot_key --profile quad128 --slot-key)"
+[[ "$quad_key" =~ ^bonsai-[0-9a-f]{10}$ ]]
+[[ "$quad_key" == "$(slot_key --profile quad128 --slot-key)" ]]
+[[ "$quad_key" != "$(slot_key --profile duo200 --slot-key)" ]]
+[[ "$quad_key" != "$(slot_key --profile quad128 --mmproj on --slot-key)" ]]
+[[ "$quad_key" != "$(slot_key --profile quad128 --context 262144 --slot-key)" ]]
+pq2_key="$(MODEL_ROUTER_BONSAI_KV_TYPE=pq2_0m \
+  MODEL_ROUTER_BONSAI_DIR="$tmp/no-model" MODEL_ROUTER_SLOT_CACHE_DIR="$tmp/slot-cache" \
+  "$root/serve-bonsai.sh" --profile quad128 --slot-key)"
+[[ "$quad_key" != "$pq2_key" ]]
+
 # File math on stubs (needs the fork image for the inspect gate).
 if command -v docker >/dev/null 2>&1 && \
    docker image inspect "${MODEL_ROUTER_BONSAI_IMAGE:-bonsai-llama-4090:sm89}" >/dev/null 2>&1; then
