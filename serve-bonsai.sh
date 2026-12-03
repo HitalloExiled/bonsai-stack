@@ -11,7 +11,7 @@
 #   serve-bonsai.sh [--profile max|duo256|duo200|trio256|trio200|duo128|quad128|penta128|hexa128|octo64|vision]
 #                   [--port N] [--host H] [--context N] [--parallel N]
 #                   [--estimate] [--dry-run] [--min-headroom MiB]
-#                   [--no-vram-check] [--list] [--help]
+#                   [--no-vram-check] [--list] [--help] [--slot-key]
 #                   [-- <extra llama-server args...>]
 #
 # Profiles (ternary weights ~5.95GB leave room for double the GGUF slots):
@@ -52,7 +52,7 @@ usage() {
 usage: $(basename -- "$0") [--profile max|duo256|duo200|trio256|trio200|duo128|quad128|penta128|hexa128|octo64|vision] [--port N]
        [--host H] [--context N] [--parallel N]
        [--estimate] [--dry-run] [--min-headroom MiB] [--no-vram-check]
-       [--list] [--help]
+       [--list] [--help] [--slot-key]
        [-- <extra llama-server args...>]
 
   --profile max|duo256|duo200|trio256|trio200|duo128|quad128|penta128|hexa128|octo64|vision  preset (default: quad128)
@@ -78,6 +78,9 @@ usage: $(basename -- "$0") [--profile max|duo256|duo200|trio256|trio200|duo128|q
   --min-headroom MiB  refuse to launch when it would leave less than MiB free
                       (default: 2048, env MODEL_ROUTER_MIN_HEADROOM_MIB)
   --no-vram-check skip the VRAM pre-flight gate
+  --slot-key      print the slot-cache key for this exact boot geometry and
+                  exit 0 (weights, slots, ctx/slot, KV, FA, kv-unified, MTP,
+                  mmproj, build). The router names slot dumps with it.
   --list          list available .gguf files and exit 0
   -- <args...>    extra args appended to llama-server
 
@@ -109,6 +112,7 @@ parallel_slots=""
 mmproj_mode="auto"
 estimate_only=0
 dry_run=0
+slot_key_only=0
 vram_check=1
 # Hard floor on post-launch free VRAM. 2 GiB is the minimum that keeps a 24 GB
 # card out of trouble; set MODEL_ROUTER_MIN_HEADROOM_MIB=4096 to enforce the ideal.
@@ -132,6 +136,7 @@ while (( $# )); do
     --mmproj) mmproj_mode="${2:?--mmproj needs on|off|auto}"; shift 2 ;;
     --mmproj=*) mmproj_mode="${1#--mmproj=}"; shift ;;
     --estimate) estimate_only=1; shift ;;
+    --slot-key) slot_key_only=1; shift ;;
     --dry-run) dry_run=1; shift ;;
     --min-headroom) min_headroom="${2:?--min-headroom needs MiB}"; shift 2 ;;
     --min-headroom=*) min_headroom="${1#--min-headroom=}"; shift ;;
@@ -237,6 +242,49 @@ case "${MODEL_ROUTER_BONSAI_KV_TYPE:-}" in
        "$MODEL_ROUTER_BONSAI_KV_TYPE" >&2
      exit 1 ;;
 esac
+
+# MTP resolution moved before the launch-only gates: the slot key must see the
+# exact spec mode this boot will use.
+mtp_mode="${MODEL_ROUTER_BONSAI_MTP:-auto}"
+# MTP gives every slot its own draft context, which the pre-flight estimate
+# above does not model: +0.8 to +1.2 GiB per slot, ~+2 to +6 GiB per profile.
+# auto is the set whose measured post-boot free VRAM (RTX 4090, 2026-11-26)
+# stays above the 2 GiB reserve. Outside it: trio200 leaves 1.6 GiB, octo64
+# 0.8 GiB, and penta128/trio256/hexa128 fail to load (cudaMalloc OOM).
+mtp_fits="max duo256 duo200 duo128 quad128 vision"
+case "$mtp_mode" in
+  auto) if [[ " $mtp_fits " == *" $profile "* ]]; then mtp_mode=on; else mtp_mode=off; fi ;;
+  on)
+    if [[ " $mtp_fits " != *" $profile "* ]]; then
+      printf 'warning: MTP does not fit %s (draft contexts push it below the %d MiB reserve or out of VRAM)\n' \
+        "$profile" "$min_headroom" >&2
+    fi ;;
+  off) ;;
+  *) printf 'Unknown MODEL_ROUTER_BONSAI_MTP: %s (want on|off|auto)\n' "$mtp_mode" >&2
+     exit 1 ;;
+esac
+
+# Slot-cache identity: a dump is only valid for the exact KV geometry that
+# produced it. In particular duo200 and quad128 share the weights file but not
+# n_parallel/ctx, so a weights-only name (the old scheme) restored a 2-slot dump
+# into a 4-slot boot and llama-server rejected it with n_stream mismatch. The
+# key covers every launch input that changes KV layout or the state blob.
+if [[ "$slot_key_only" == "1" ]]; then
+  weights_bytes="$(stat -c%s -- "$gguf_dir/$base_file" 2>/dev/null || printf '0')"
+  build_id=""
+  if command -v docker >/dev/null 2>&1; then
+    build_id="$(docker image inspect -f '{{ index .Config.Labels "org.prismml.tag" }}' \
+      "$docker_image" 2>/dev/null || true)"
+  fi
+  [[ -z "$build_id" ]] && build_id="$docker_image"
+  kvunified=1; (( slots > 1 )) && kvunified=0
+  mmproj_flag=off; [[ -n "$mmproj_file" ]] && mmproj_flag=on
+  ctx_slot=$(( ctx / slots ))
+  slot_key_src="weights=$(basename -- "$base_file"):${weights_bytes}|slots=${slots}|ctx=${ctx_slot}|kvk=${kv_type}|kvv=${kv_type}|fa=on|kvunified=${kvunified}|spec=${mtp_mode}|mmproj=${mmproj_flag}|build=${build_id}"
+  slot_hash="$(printf '%s' "$slot_key_src" | sha1sum | cut -c1-10)"
+  printf 'bonsai-%s\n' "$slot_hash"
+  exit 0
+fi
 
 if ! command -v docker >/dev/null 2>&1; then
   printf 'error: docker not found\n' >&2
@@ -375,24 +423,6 @@ args=(
 if [[ -n "$mmproj_file" ]]; then
   args+=(--mmproj "/models/$(basename -- "$mmproj_file")")
 fi
-mtp_mode="${MODEL_ROUTER_BONSAI_MTP:-auto}"
-# MTP gives every slot its own draft context, which the pre-flight estimate
-# above does not model: +0.8 to +1.2 GiB per slot, ~+2 to +6 GiB per profile.
-# auto is the set whose measured post-boot free VRAM (RTX 4090, 2026-11-26)
-# stays above the 2 GiB reserve. Outside it: trio200 leaves 1.6 GiB, octo64
-# 0.8 GiB, and penta128/trio256/hexa128 fail to load (cudaMalloc OOM).
-mtp_fits="max duo256 duo200 duo128 quad128 vision"
-case "$mtp_mode" in
-  auto) if [[ " $mtp_fits " == *" $profile "* ]]; then mtp_mode=on; else mtp_mode=off; fi ;;
-  on)
-    if [[ " $mtp_fits " != *" $profile "* ]]; then
-      printf 'warning: MTP does not fit %s (draft contexts push it below the %d MiB reserve or out of VRAM)\n' \
-        "$profile" "$min_headroom" >&2
-    fi ;;
-  off) ;;
-  *) printf 'Unknown MODEL_ROUTER_BONSAI_MTP: %s (want on|off|auto)\n' "$mtp_mode" >&2
-     exit 1 ;;
-esac
 if [[ "$mtp_mode" == "on" ]]; then
   # The 2.5 pack ships its own nextn head, so draft-mtp needs no -md.
   args+=(--spec-type draft-mtp --spec-draft-n-min 0 --spec-draft-n-max 3
